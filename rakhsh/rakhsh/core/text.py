@@ -114,20 +114,29 @@ class HashedFeaturizer:
 
     def _feats(self, text: str) -> Counter:
         c: Counter = Counter()
-        for w in tokenize(text):
+        words = tokenize(text)
+        for i, w in enumerate(words):
             if self.cfg.use_words:
                 c["w:" + w] += 1
+            if self.cfg.use_bigrams and i + 1 < len(words):
+                c["b:" + w + "_" + words[i + 1]] += 1
             padded = f"<{w}>"
             for n in self.cfg.char_ngrams:
-                for i in range(max(1, len(padded) - n + 1)):
-                    c["c:" + padded[i:i + n]] += 1
+                for j in range(max(1, len(padded) - n + 1)):
+                    c["c:" + padded[j:j + n]] += 1
         return c
+
+    def _hash(self, feat: str) -> tuple[int, float]:
+        h = zlib.crc32(feat.encode("utf-8"))
+        j = h % self.cfg.dim
+        sign = -1.0 if (self.cfg.signed_hash and (h & 0x80000000)) else 1.0
+        return j, sign
 
     def sparse(self, text: str) -> tuple[np.ndarray, np.ndarray]:
         acc: dict[int, float] = {}
         for f, v in self._feats(text).items():
-            j = zlib.crc32(f.encode("utf-8")) % self.cfg.dim
-            acc[j] = acc.get(j, 0.0) + 1.0 + math.log(v)
+            j, sign = self._hash(f)
+            acc[j] = acc.get(j, 0.0) + sign * (1.0 + math.log(v))
         if not acc:
             return np.zeros(0, np.int64), np.zeros(0, np.float32)
         idx = np.fromiter(acc.keys(), np.int64); val = np.fromiter(acc.values(), np.float32)
@@ -143,6 +152,7 @@ class HashedFeaturizer:
         x = np.zeros((len(texts), self.cfg.dim), dtype=np.float32)
         for i, t in enumerate(texts):
             for f, v in self._feats(t).items():
-                x[i, zlib.crc32(f.encode("utf-8")) % self.cfg.dim] += 1.0 + math.log(v)
+                j, sign = self._hash(f)
+                x[i, j] += sign * (1.0 + math.log(v))
         x /= np.linalg.norm(x, axis=1, keepdims=True) + 1e-8
         return x

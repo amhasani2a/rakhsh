@@ -54,13 +54,13 @@ def train_gate(model: ReflexNet, H: np.ndarray, labels: np.ndarray, steps: int, 
     w /= w.sum()
     mW, vW, mb, vb = np.zeros_like(W), np.zeros_like(W), np.zeros_like(b), np.zeros_like(b)
     for t in range(1, steps + 1):
-        h = 1 / (1 + np.exp(-(H @ W + b)))
+        h = 1 / (1 + np.exp(-np.clip(H @ W + b, -40.0, 40.0)))
         g = (before * h + at * (h - 1)) * w[:, None]
         for p, d, m, v in ((W, H.T @ g + 1e-4 * W, mW, vW), (b, g.sum(0), mb, vb)):
             m[:] = 0.9 * m + 0.1 * d; v[:] = 0.999 * v + 0.001 * d * d
             p -= lr * (m / (1 - 0.9 ** t)) / (np.sqrt(v / (1 - 0.999 ** t)) + 1e-8)
     model.heads.W.data[:, cols] = W.astype(np.float32); model.heads.b.data[cols] = b.astype(np.float32)
-    h = 1 / (1 + np.exp(-(H @ W + b)))
+    h = 1 / (1 + np.exp(-np.clip(H @ W + b, -40.0, 40.0)))
     return float((model._fire(h) == labels).mean())
 
 

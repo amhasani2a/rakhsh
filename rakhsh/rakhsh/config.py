@@ -7,10 +7,12 @@ from typing import Any
 
 @dataclass
 class FeaturizerConfig:
-    """Open-vocabulary hashed input layer (words + char n-grams)."""
+    """Open-vocabulary hashed input layer (words + optional bigrams + char n-grams)."""
     dim: int = 4096
     char_ngrams: tuple = (2, 3, 4)
     use_words: bool = True
+    use_bigrams: bool = False
+    signed_hash: bool = False
 
 
 @dataclass
@@ -83,15 +85,20 @@ class BrainConfig:
 
 @dataclass
 class DeciderConfig:
-    """General-purpose few-shot decision layer (router / gate) with user-defined labels."""
+    """General-purpose few-shot or pretrained decision layer (router / gate) with user-defined labels."""
     featurizer: FeaturizerConfig = field(default_factory=FeaturizerConfig)
     hidden: int = 64
     lr: float = 0.02
+    weight_decay: float = 1e-4
     fit_steps: int = 200
     online_steps: int = 40
+    batch_size: int = 0                   # 0 = full batch; >0 = mini-batch with cosine LR decay
+    input_dropout: float = 0.0
+    class_balance: bool = True
     abstain_below: float = 0.55
     proto_weight: float = 0.5             # episodic (nearest-example) vote blended with the net
     proto_temperature: float = 0.08
+    max_protos: int = 256                 # cap stored prototypes so inference stays sub-ms
     seed: int = 11
 
 

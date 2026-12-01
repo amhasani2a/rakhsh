@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rakhsh"
-version = "1.0.0"
+version = "1.1.0"
 description = "Rakhsh (رخش): a reflex-based, single-forward retrieval & decision core that learns from your data and your feedback — with MCP, HTTP and a web UI."
 readme = "README.md"
 license = {text = "MIT"}
@@ -29,6 +29,7 @@ dev = ["mcp>=1.0"]
 rakhsh = "rakhsh.adapters.cli:main"
 
 [tool.setuptools.packages.find]
+where = ["rakhsh"]
 include = ["rakhsh*"]
 
 [tool.setuptools.package-data]

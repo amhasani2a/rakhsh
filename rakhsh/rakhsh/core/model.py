@@ -55,7 +55,7 @@ class ReflexNet(Module):
             sparse = sparse + self.cfg.lexical_skip * lex
         if prune:
             sparse = self._jump(sparse)
-        hazard = 1 / (1 + np.exp(-z[:, D + V:]))
+        hazard = 1 / (1 + np.exp(-np.clip(z[:, D + V:], -40.0, 40.0)))
         stop = self.stop_distribution(hazard)
         level = self._fire(hazard)
         return ReflexOutput(dense, sparse, hazard, stop, level, stop[np.arange(len(level)), level])

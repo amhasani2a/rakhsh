@@ -177,5 +177,5 @@ def hazard_nll(logits: Tensor, levels: np.ndarray, weights: np.ndarray | None = 
     at = (ar == levels[:, None]).astype(z.dtype)
     w = np.full(b, 1.0 / b) if weights is None else np.asarray(weights, float) / np.sum(weights)
     loss = (w[:, None] * (before * _softplus(z) + at * _softplus(-z))).sum()
-    h = 1 / (1 + np.exp(-z))
+    h = 1 / (1 + np.exp(-np.clip(z, -40.0, 40.0)))
     return _node(np.array(loss), (logits,), lambda g: logits._acc(g * (before * h + at * (h - 1)) * w[:, None]))

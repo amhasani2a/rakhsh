@@ -32,6 +32,30 @@ class TestDecider(unittest.TestCase):
         with self.assertRaises(RakhshError):
             self.reg.create_decider("bad", ["a"])
 
+    def test_bigrams_signed_compact_and_zero_forgetting_teach(self):
+        import pathlib
+        from rakhsh import Decider, DeciderConfig, FeaturizerConfig
+        cfg = DeciderConfig(
+            featurizer=FeaturizerConfig(dim=1024, use_bigrams=True, signed_hash=True),
+            hidden=32, batch_size=8, fit_steps=80, input_dropout=0.1, max_protos=12,
+        )
+        d = Decider("compact", ["no-llm", "small-llm", "large-llm"], "ordinal", cfg=cfg)
+        d.workdir = pathlib.Path(tempfile.mkdtemp())
+        d.teach([{"text": t, "label": l} for t, l in DATA * 3], refit=False)
+        d.fit()
+        d.save(include_examples=False, quantize_f16=True)
+
+        d2 = Decider.load(d.workdir)
+        self.assertTrue(d2._pretrained)
+        self.assertEqual(d2.examples, [])
+        self.assertEqual(d2.decide("سلام خوبی")["label"], "no-llm")
+        self.assertEqual(d2.decide_batch(["سلام", "این متن را ترجمه کن"])[0]["label"], "no-llm")
+
+        # online teach on a compact pretrained decider adapts without forgetting earlier classes
+        d2.teach([{"text": "کد پایتون دیباگ کن", "label": "large-llm"}])
+        self.assertEqual(d2.decide("کد پایتون دیباگ کن")["label"], "large-llm")
+        self.assertEqual(d2.decide("سلام")["label"], "no-llm")
+
 
 if __name__ == "__main__":
     unittest.main()

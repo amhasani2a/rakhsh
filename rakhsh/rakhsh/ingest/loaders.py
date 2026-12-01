@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import re
 import sqlite3
 import tempfile
@@ -114,14 +115,22 @@ def load_json(data: bytes, source: str) -> list[Chunk]:
 
 
 def load_sqlite(data: bytes, source: str, max_rows: int = 50000) -> list[Chunk]:
-    with tempfile.NamedTemporaryFile(suffix=".db") as f:
-        f.write(data); f.flush()
+    f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    try:
+        f.write(data); f.close()
         con = sqlite3.connect(f.name); con.row_factory = sqlite3.Row
-        out = []
-        for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
-            for i, r in enumerate(con.execute(f'SELECT * FROM "{t}" LIMIT {max_rows}')):
-                out.append(_row_chunk(source, f"جدول {t} · ردیف {i + 1}", dict(r)))
-        con.close()
+        try:
+            out = []
+            for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
+                for i, r in enumerate(con.execute(f'SELECT * FROM "{t}" LIMIT {max_rows}')):
+                    out.append(_row_chunk(source, f"جدول {t} · ردیف {i + 1}", dict(r)))
+        finally:
+            con.close()
+    finally:
+        try:
+            os.unlink(f.name)
+        except OSError:
+            pass
     return out
 
 
