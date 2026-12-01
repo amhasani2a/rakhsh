@@ -7,12 +7,12 @@ from typing import Any
 
 @dataclass
 class FeaturizerConfig:
-    """Open-vocabulary hashed input layer (words + optional bigrams + char n-grams)."""
     dim: int = 4096
     char_ngrams: tuple = (2, 3, 4)
     use_words: bool = True
     use_bigrams: bool = False
     signed_hash: bool = False
+    structural: bool = False
 
 
 @dataclass

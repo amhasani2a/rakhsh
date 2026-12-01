@@ -108,6 +108,29 @@ def relu(a: Tensor):
     return _node(a.data * m, (a,), lambda g: a._acc(g * m))
 
 
+def silu(a: Tensor):
+    s = 1.0 / (1.0 + np.exp(-np.clip(a.data, -40.0, 40.0)))
+    y = a.data * s
+    return _node(y, (a,), lambda g: a._acc(g * (s + y * (1.0 - s))))
+
+
+def layer_norm(a: Tensor, gamma: Tensor, beta: Tensor, eps: float = 1e-5):
+    mean = a.data.mean(axis=-1, keepdims=True)
+    diff = a.data - mean
+    var = (diff * diff).mean(axis=-1, keepdims=True)
+    inv = 1.0 / np.sqrt(var + eps)
+    xhat = diff * inv
+    y = xhat * gamma.data + beta.data
+    def bw(g):
+        gamma._acc((g * xhat).sum(axis=0))
+        beta._acc(g.sum(axis=0))
+        dx = g * gamma.data
+        m1 = dx.mean(axis=-1, keepdims=True)
+        m2 = (dx * xhat).mean(axis=-1, keepdims=True)
+        a._acc(inv * (dx - m1 - xhat * m2))
+    return _node(y, (a, gamma, beta), bw)
+
+
 def log1p(a: Tensor):
     return _node(np.log1p(a.data), (a,), lambda g: a._acc(g / (1 + a.data)))
 
@@ -149,15 +172,39 @@ def l2_normalize(a: Tensor, eps: float = 1e-8):
     return _node(y, (a,), lambda g: a._acc((g - y * (g * y).sum(1, keepdims=True)) / n))
 
 
-def cross_entropy(logits: Tensor, targets: np.ndarray, weights: np.ndarray | None = None):
-    """Mean (optionally sample-weighted) softmax cross-entropy."""
+def cross_entropy(logits: Tensor, targets: np.ndarray, weights: np.ndarray | None = None,
+                  label_smoothing: float = 0.0):
     z = logits.data - logits.data.max(1, keepdims=True)
     p = np.exp(z); p /= p.sum(1, keepdims=True)
-    b = len(targets); idx = np.arange(b)
+    b, c = p.shape; idx = np.arange(b)
     w = np.full(b, 1.0 / b) if weights is None else np.asarray(weights, float) / np.sum(weights)
-    loss = -(w * np.log(p[idx, targets] + 1e-12)).sum()
+    if label_smoothing > 0.0:
+        eps = float(label_smoothing)
+        t = np.full((b, c), eps / c, dtype=np.float64)
+        t[idx, targets] += 1.0 - eps
+        loss = -(w * (t * np.log(p + 1e-12)).sum(1)).sum()
+        def bw(g):
+            logits._acc(g * (p - t) * w[:, None])
+    else:
+        loss = -(w * np.log(p[idx, targets] + 1e-12)).sum()
+        def bw(g):
+            d = p.copy(); d[idx, targets] -= 1; logits._acc(g * d * w[:, None])
+    return _node(np.array(loss), (logits,), bw)
+
+
+def bce_with_logits(logits: Tensor, targets: np.ndarray, weights: np.ndarray | None = None,
+                    pos_weight: float = 1.0):
+    z = logits.data.reshape(-1)
+    y = np.asarray(targets, dtype=np.float64).reshape(-1)
+    b = len(y)
+    w = np.full(b, 1.0 / b) if weights is None else np.asarray(weights, float) / np.sum(weights)
+    pw = np.where(y > 0.5, float(pos_weight), 1.0)
+    per = pw * y * _softplus(-z) + (1.0 - y) * _softplus(z)
+    loss = (w * per).sum()
+    s = 1.0 / (1.0 + np.exp(-np.clip(z, -40.0, 40.0)))
+    grad = w * (pw * y * (s - 1.0) + (1.0 - y) * s)
     def bw(g):
-        d = p.copy(); d[idx, targets] -= 1; logits._acc(g * d * w[:, None])
+        logits._acc((g * grad).reshape(logits.shape))
     return _node(np.array(loss), (logits,), bw)
 
 

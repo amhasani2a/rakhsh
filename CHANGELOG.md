@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+* Added `MultiHeadDecider`: single-forward Wide & Deep trunk (`Linear -> LayerNorm -> SiLU -> Linear -> SiLU` plus sparse linear skip) with arbitrary `ordinal`, `categorical`, and `binary` heads, per-row INT8 quantization, temperature calibration, single-pass word attribution, episodic `teach()` overrides, and JSON/base64 JS export.
+* Added `silu`, `layer_norm`, `bce_with_logits`, and `label_smoothing` in `core/autograd.py` and `LayerNorm` / `pack_int8` in `core/nn.py`.
+* `HashedFeaturizer`: optional `structural` mode (elongation collapse + punctuation/URL/path/trace/code meta-tokens) and `sparse_input(text, role, prev_text)` for speaker and previous-turn context.
+
 ## 1.1.0
 * `HashedFeaturizer`: optional word bigrams (`use_bigrams`) and signed feature hashing (`signed_hash`) to reduce hash collisions and preserve short-phrase negation.
 * `Decider`: mini-batch training with cosine LR decay, input dropout, class-balanced weighting, `decide_batch()`, capped prototypes, compact float16 checkpoints (`save(include_examples=False, quantize_f16=True)`), and zero-forgetting episodic `teach()` overrides on pretrained models.

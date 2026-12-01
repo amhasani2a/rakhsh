@@ -2,7 +2,7 @@
 from __future__ import annotations
 import numpy as np
 
-from .autograd import Tensor, matmul, add
+from .autograd import Tensor, matmul, add, layer_norm
 
 
 class Module:
@@ -35,6 +35,35 @@ class Linear(Module):
 
     def np(self, x: np.ndarray) -> np.ndarray:      # fast inference path, no graph
         return x @ self.W.data + self.b.data
+
+
+class LayerNorm(Module):
+    def __init__(self, dim: int, eps: float = 1e-5):
+        self.eps = eps
+        self.gamma = Tensor(np.ones((dim,), np.float32), requires_grad=True)
+        self.beta = Tensor(np.zeros((dim,), np.float32), requires_grad=True)
+
+    def __call__(self, x: Tensor) -> Tensor:
+        return layer_norm(x, self.gamma, self.beta, self.eps)
+
+    def np(self, x: np.ndarray) -> np.ndarray:
+        m = x.mean(axis=-1, keepdims=True)
+        d = x - m
+        v = (d * d).mean(axis=-1, keepdims=True)
+        return (d / np.sqrt(v + self.eps)) * self.gamma.data + self.beta.data
+
+
+def pack_int8(w: np.ndarray, axis: int = 1) -> tuple[np.ndarray, np.ndarray]:
+    """Symmetric per-row (axis=1) or per-col (axis=0) int8 quantization."""
+    mx = np.max(np.abs(w), axis=axis, keepdims=True)
+    scale = np.maximum(mx, 1e-8) / 127.0
+    q = np.clip(np.round(w / scale), -127, 127).astype(np.int8)
+    return q, scale.squeeze(axis).astype(np.float32)
+
+
+def unpack_int8(q: np.ndarray, scale: np.ndarray, axis: int = 1) -> np.ndarray:
+    s = np.expand_dims(scale.astype(np.float32), axis=axis)
+    return q.astype(np.float32) * s
 
 
 class Adam:

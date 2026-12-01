@@ -18,6 +18,15 @@ _CHAR_MAP = str.maketrans({
 })
 _DIACRITICS = re.compile(r"[\u064B-\u065F\u0670\u0640]")
 _TOKEN = re.compile(r"\w+", re.UNICODE)
+_FA_ELONG = re.compile(r"([\u0600-\u06FF])\1{2,}")
+_LAT_ELONG = re.compile(r"([a-z])\1{2,}")
+_RE_URL = re.compile(r"(https?://\S+|www\.\S+|\b[a-z0-9-]+\.(com|org|net|io|ir|dev|ai|sh|site|example)\b)", re.I)
+_RE_EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[a-z]{2,}\b", re.I)
+_RE_PATH = re.compile(r"(?:^|\s)(?:~?/|/[\w.-]+/|[a-zA-Z]:\\|\S+\.(?:py|ts|js|rs|go|sql|json|jsonl|yaml|yml|env|sh|md|html|css|db|sqlite)\b)")
+_RE_TRACE = re.compile(r"\b(traceback|typeerror|valueerror|attributeerror|keyerror|modulenotfounderror|syntaxerror|fatal:|errno|exception:|error\s+\d{3,4}|status\s*\d{3}|failed to connect)\b", re.I)
+_RE_CODE = re.compile(r"(`[^`]+`|\b(?:def|class|const|let|import|select|from|where|return|curl|sudo|chmod|git|docker|npm|pip)\b|=>|==|!=)")
+_RE_LONGNUM = re.compile(r"\b\d{4,}\b")
+_RE_NUM = re.compile(r"\d")
 
 STOPWORDS = frozenset("""
 و در به از که این آن با را برای است هست بود شد شده می ها های یک تا بر یا هم نیز اش ای
@@ -103,56 +112,123 @@ class Vocab:
 
 
 class HashedFeaturizer:
-    """Open-vocabulary input layer: words + char n-grams hashed into a fixed space.
-
-    Char n-grams make the model robust to Persian morphology (قتل / قاتل / قاتلی)
-    and typos without any external tokenizer or pretrained model.
-    """
+    """Hashed word, optional bigram, char n-gram, and structural feature extractor."""
 
     def __init__(self, cfg: FeaturizerConfig):
         self.cfg = cfg
 
-    def _feats(self, text: str) -> Counter:
+    def _clean_words(self, text: str) -> list[str]:
+        norm = normalize(text)
+        if self.cfg.structural:
+            norm = _FA_ELONG.sub(r"\1", norm)
+            norm = _LAT_ELONG.sub(r"\1\1", norm)
+        return _TOKEN.findall(norm)
+
+    def _meta_feats(self, raw: str, words: list[str]) -> list[str]:
+        out = []
+        if "?" in raw or "؟" in raw:
+            out.append("m:qmark")
+        if "!" in raw:
+            out.append("m:excl")
+        if _RE_URL.search(raw):
+            out.append("m:url")
+        if _RE_EMAIL.search(raw):
+            out.append("m:email")
+        if _RE_PATH.search(raw):
+            out.append("m:path")
+        if _RE_TRACE.search(raw):
+            out.append("m:trace")
+        if _RE_CODE.search(raw):
+            out.append("m:code")
+        norm_digits = raw.translate(_CHAR_MAP)
+        if _RE_NUM.search(norm_digits):
+            out.append("m:num")
+        if _RE_LONGNUM.search(norm_digits):
+            out.append("m:longnum")
+        n = len(words)
+        out.append("m:len_s" if n <= 3 else ("m:len_m" if n <= 12 else "m:len_l"))
+        return out
+
+    def _feats(self, text: str, prefix: str = "") -> Counter:
         c: Counter = Counter()
-        words = tokenize(text)
+        words = self._clean_words(text)
         for i, w in enumerate(words):
             if self.cfg.use_words:
-                c["w:" + w] += 1
+                c[prefix + "w:" + w] += 1
             if self.cfg.use_bigrams and i + 1 < len(words):
-                c["b:" + w + "_" + words[i + 1]] += 1
-            padded = f"<{w}>"
-            for n in self.cfg.char_ngrams:
-                for j in range(max(1, len(padded) - n + 1)):
-                    c["c:" + padded[j:j + n]] += 1
+                c[prefix + "b:" + w + "_" + words[i + 1]] += 1
+            if not prefix:  # char n-grams on main text only; prev_text uses words+bigrams
+                padded = f"<{w}>"
+                for n in self.cfg.char_ngrams:
+                    for j in range(max(1, len(padded) - n + 1)):
+                        c["c:" + padded[j:j + n]] += 1
+        if self.cfg.structural and not prefix:
+            for m in self._meta_feats(text, words):
+                c[m] += 1
         return c
 
     def _hash(self, feat: str) -> tuple[int, float]:
-        h = zlib.crc32(feat.encode("utf-8"))
+        h = zlib.crc32(feat.encode("utf-8")) & 0xFFFFFFFF
         j = h % self.cfg.dim
         sign = -1.0 if (self.cfg.signed_hash and (h & 0x80000000)) else 1.0
         return j, sign
 
-    def sparse(self, text: str) -> tuple[np.ndarray, np.ndarray]:
+    def sparse_input(self, text: str, role: str | None = None,
+                     prev_text: str | None = None) -> tuple[np.ndarray, np.ndarray]:
         acc: dict[int, float] = {}
-        for f, v in self._feats(text).items():
+        feats = self._feats(text)
+        for f, v in feats.items():
             j, sign = self._hash(f)
             acc[j] = acc.get(j, 0.0) + sign * (1.0 + math.log(v))
+        if role:
+            r = role.strip().lower()
+            if r:
+                j, sign = self._hash("r:" + r)
+                acc[j] = acc.get(j, 0.0) + sign * 1.5
+                if self.cfg.structural:
+                    for m in ("m:url", "m:qmark", "m:code", "m:trace"):
+                        if m in feats:
+                            jm, sm = self._hash(f"r:{r}+{m}")
+                            acc[jm] = acc.get(jm, 0.0) + sm * 1.2
+        if prev_text and prev_text.strip():
+            for f, v in self._feats(prev_text, prefix="p:").items():
+                j, sign = self._hash(f)
+                acc[j] = acc.get(j, 0.0) + 0.45 * sign * (1.0 + math.log(v))
         if not acc:
             return np.zeros(0, np.int64), np.zeros(0, np.float32)
-        idx = np.fromiter(acc.keys(), np.int64); val = np.fromiter(acc.values(), np.float32)
+        idx = np.fromiter(acc.keys(), np.int64)
+        val = np.fromiter(acc.values(), np.float32)
         return idx, val / (np.linalg.norm(val) + 1e-8)
+
+    def word_features(self, text: str) -> list[tuple[str, list[tuple[int, float]]]]:
+        """Map each unique token in text to its hashed (bucket, signed_weight) pairs for fast attribution."""
+        words = self._clean_words(text)
+        if not words:
+            return []
+        per_word: dict[str, list[tuple[int, float]]] = {}
+        for i, w in enumerate(words):
+            lst = per_word.setdefault(w, [])
+            if self.cfg.use_words:
+                lst.append(self._hash("w:" + w))
+            if self.cfg.use_bigrams and i + 1 < len(words):
+                h = self._hash("b:" + w + "_" + words[i + 1])
+                lst.append((h[0], 0.5 * h[1]))
+                per_word.setdefault(words[i + 1], []).append((h[0], 0.5 * h[1]))
+            padded = f"<{w}>"
+            for n in self.cfg.char_ngrams:
+                for j in range(max(1, len(padded) - n + 1)):
+                    lst.append(self._hash("c:" + padded[j:j + n]))
+        return list(per_word.items())
+
+    def sparse(self, text: str) -> tuple[np.ndarray, np.ndarray]:
+        return self.sparse_input(text)
 
     def densify(self, rows) -> np.ndarray:
         x = np.zeros((len(rows), self.cfg.dim), np.float32)
         for i, (idx, val) in enumerate(rows):
-            x[i, idx] = val
+            if len(idx):
+                x[i, idx] = val
         return x
 
     def __call__(self, texts: list[str]) -> np.ndarray:
-        x = np.zeros((len(texts), self.cfg.dim), dtype=np.float32)
-        for i, t in enumerate(texts):
-            for f, v in self._feats(t).items():
-                j, sign = self._hash(f)
-                x[i, j] += sign * (1.0 + math.log(v))
-        x /= np.linalg.norm(x, axis=1, keepdims=True) + 1e-8
-        return x
+        return self.densify([self.sparse_input(t) for t in texts])

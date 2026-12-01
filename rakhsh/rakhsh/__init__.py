@@ -12,7 +12,9 @@ from .config import BrainConfig, DeciderConfig, FeaturizerConfig, ModelConfig, T
 from .decide import Decider
 from .errors import NotFound, NotReady, RakhshError
 from .ingest import Chunk, ingest, register_loader
+from .multihead import HeadSpec, MultiHeadConfig, MultiHeadDecider
 from .registry import Registry
 
-__all__ = ["__version__", "Brain", "Decider", "Registry", "BrainConfig", "DeciderConfig", "FeaturizerConfig",
-           "ModelConfig", "TrustPolicy", "RakhshError", "NotFound", "NotReady", "Chunk", "ingest", "register_loader"]
+__all__ = ["__version__", "Brain", "Decider", "MultiHeadDecider", "MultiHeadConfig", "HeadSpec",
+           "Registry", "BrainConfig", "DeciderConfig", "FeaturizerConfig", "ModelConfig",
+           "TrustPolicy", "RakhshError", "NotFound", "NotReady", "Chunk", "ingest", "register_loader"]

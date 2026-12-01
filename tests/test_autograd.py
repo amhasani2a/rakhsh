@@ -39,6 +39,13 @@ class TestGradients(unittest.TestCase):
     def test_slice_concat(self):
         self.check(lambda a, b: ag.sum_(ag.square(ag.slice_(ag.concat_rows([a, b]), rows=slice(1, 4), cols=slice(0, 2)))), (2, 3), (3, 3))
 
+    def test_silu_layernorm_bce_smooth_ce(self):
+        self.check(lambda a, g, b: ag.sum_(ag.square(ag.silu(ag.layer_norm(a, g, b)))), (4, 5), (5,), (5,))
+        y_bin = np.array([0, 1, 1, 0])
+        self.check(lambda a: ag.bce_with_logits(a, y_bin, pos_weight=2.0), (4, 1))
+        y_cat = np.array([0, 2, 1, 0])
+        self.check(lambda a: ag.cross_entropy(a, y_cat, label_smoothing=0.1), (4, 3))
+
 
 if __name__ == "__main__":
     unittest.main()
